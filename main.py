@@ -164,9 +164,62 @@ def _search(dom, units, ineq, full, degree, bias):
     return None
 
 
+def _apply_chain_bounds(dom, ineq, n):
+    """Prune domains by longest inequality chains; False if cyclic.
+
+    A cell at the end of a chain a1 < a2 < ... < ak must be >= k, and
+    a cell heading a chain of length k must be <= n-k+1. Arc
+    consistency in _propagate only discovers this one edge per sweep;
+    computing it once up front (Kahn topological order) cuts those
+    values before the first branch, which matters most on sparse
+    N=7/8 boards where chains are the main constraint. A cycle in
+    the inequality graph is unsatisfiable outright.
+    """
+    m = n * n
+    succ = [[] for _ in range(m)]
+    indeg = [0] * m
+    for a, b in ineq:
+        succ[a].append(b)
+        indeg[b] += 1
+    lo = [1] * m
+    order = []
+    stack = [i for i in range(m) if indeg[i] == 0]
+    while stack:
+        a = stack.pop()
+        order.append(a)
+        nxt = lo[a] + 1
+        for b in succ[a]:
+            if lo[b] < nxt:
+                lo[b] = nxt
+            indeg[b] -= 1
+            if indeg[b] == 0:
+                stack.append(b)
+    if len(order) != m:
+        return False
+    hi = [n] * m
+    for a in reversed(order):
+        lim = hi[a] - 1
+        # predecessors are not stored; bound a via its successors:
+        # a < b implies a <= hi[b]-1 for every successor b.
+        for b in succ[a]:
+            if lim > hi[b] - 1:
+                lim = hi[b] - 1
+        if succ[a]:
+            hi[a] = lim
+    for i in range(m):
+        if lo[i] > hi[i]:
+            return False
+        dom[i] &= ((1 << hi[i]) - 1) ^ ((1 << (lo[i] - 1)) - 1)
+        if dom[i] == 0:
+            return False
+    return True
+
+
 def _solve_once(n, grid, ineq):
     full = (1 << n) - 1
     dom = [full if v == 0 else 1 << (v - 1) for v in grid]
+    if ineq and not _apply_chain_bounds(dom, ineq, n):
+        return None
     units = []
     for r in range(n):
         units.append(tuple(r * n + c for c in range(n)))
