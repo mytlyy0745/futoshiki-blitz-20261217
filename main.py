@@ -69,6 +69,15 @@ def _propagate(dom, units, ineq, full):
             if not changed:
                 break
 
+        # Solved boards need no further work: the cheap loop above has
+        # already rejected duplicate singletons in every unit and any
+        # violated inequality (its trimming would have emptied a domain),
+        # so distinct singletons in each unit must cover 1..N exactly.
+        # Skipping hidden-single/naked-pair scans here saves two full
+        # unit sweeps at every leaf of the search tree.
+        if all(d & (d - 1) == 0 for d in dom):
+            return True
+
         # --- hidden singles + naked pairs ---
         changed = False
         for unit in units:
